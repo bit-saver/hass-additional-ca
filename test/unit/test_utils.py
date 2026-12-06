@@ -28,9 +28,11 @@ from custom_components.additional_ca.utils import (
     copy_ca_to_system,
     update_system_ca,
     check_hass_ssl_context,
+    check_hass_ssl_context_for_removed_ca,
     check_ssl_context_by_serial_number,
     get_issuer_common_name,
     get_serial_number_from_cert,
+    get_system_ca_files,
     validate_serial_number,
     remove_unused_certs,
     load_ca_into_hass_ssl_contexts,
@@ -406,6 +408,97 @@ class TestCheckHassSslContext:
             hass, DOMAIN, f"11111111_{NEEDS_RESTART_ISSUE_ID}"
         )
         mock_ir.async_create_issue.assert_called_once()
+
+
+class TestCheckHassSslContextForRemovedCa:
+    """Test cases for check_hass_ssl_context_for_removed_ca function."""
+
+    @pytest.mark.asyncio
+    @patch("custom_components.additional_ca.utils.check_ssl_context_by_serial_number")
+    @patch("custom_components.additional_ca.utils.ir")
+    @patch("custom_components.additional_ca.utils.log")
+    async def test_check_hass_ssl_context_for_removed_ca_still_trusted(self, mock_log, mock_ir, mock_check_ssl):
+        """Test that a CA gone from the system CA but still trusted by the SSL context raises a restart repair."""
+        # Arrange
+        hass = MagicMock(spec=HomeAssistant)
+        previous_ca_files = {"ca1_ca1.crt": {
+            "serial_number": "12345678",
+            "common_name": "One Common Name"
+            }
+        }
+        current_ca_files = {"ca1_ca1.crt": {
+            "serial_number": "87654321",
+            "common_name": "One Common Name"
+            }
+        }
+        mock_check_ssl.return_value = True
+
+        # Act
+        await check_hass_ssl_context_for_removed_ca(hass, previous_ca_files, current_ca_files)
+
+        # Assert
+        mock_check_ssl.assert_called_once_with("ca1_ca1.crt", "12345678")
+        expected_placeholders = {
+            "ca_filename": "ca1_ca1.crt",
+            "common_name": "One Common Name",
+            "serial_number": "12345678",
+        }
+        mock_ir.async_create_issue.assert_called_once_with(
+            hass,
+            DOMAIN,
+            f"12345678_{NEEDS_RESTART_ISSUE_ID}",
+            is_fixable=True,
+            severity=mock_ir.IssueSeverity.WARNING,
+            translation_key="removed_needs_restart",
+            data=expected_placeholders,
+        )
+        mock_log.warning.assert_called_once()
+
+    @pytest.mark.asyncio
+    @patch("custom_components.additional_ca.utils.check_ssl_context_by_serial_number")
+    @patch("custom_components.additional_ca.utils.ir")
+    async def test_check_hass_ssl_context_for_removed_ca_no_longer_trusted(self, mock_ir, mock_check_ssl):
+        """Test that a CA gone from the system CA and from the SSL context raises no repair."""
+        # Arrange
+        hass = MagicMock(spec=HomeAssistant)
+        previous_ca_files = {"old_ca_old.crt": {
+            "serial_number": "12345678",
+            "common_name": "One Common Name"
+            }
+        }
+        mock_check_ssl.return_value = False
+
+        # Act
+        await check_hass_ssl_context_for_removed_ca(hass, previous_ca_files, {})
+
+        # Assert
+        mock_check_ssl.assert_called_once_with("old_ca_old.crt", "12345678")
+        mock_ir.async_create_issue.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("custom_components.additional_ca.utils.check_ssl_context_by_serial_number")
+    @patch("custom_components.additional_ca.utils.ir")
+    async def test_check_hass_ssl_context_for_removed_ca_still_in_system_ca(self, mock_ir, mock_check_ssl):
+        """Test that a CA renamed under another key is not checked."""
+        # Arrange
+        hass = MagicMock(spec=HomeAssistant)
+        previous_ca_files = {"old_ca_ca.crt": {
+            "serial_number": "12345678",
+            "common_name": "One Common Name"
+            }
+        }
+        current_ca_files = {"new_ca_ca.crt": {
+            "serial_number": "12345678",
+            "common_name": "One Common Name"
+            }
+        }
+
+        # Act
+        await check_hass_ssl_context_for_removed_ca(hass, previous_ca_files, current_ca_files)
+
+        # Assert
+        mock_check_ssl.assert_not_called()
+        mock_ir.async_create_issue.assert_not_called()
 
 
 class TestCheckSslContextBySerialNumber:
@@ -952,3 +1045,74 @@ class TestRemoveUnusedCerts:
             call(CA_SYSPATH)
         ]
         mock_path.assert_has_calls(expected_calls, any_order=True)
+
+
+class TestGetSystemCaFiles:
+    """Test cases for get_system_ca_files function."""
+
+    @pytest.mark.asyncio
+    @patch("custom_components.additional_ca.utils.get_issuer_common_name")
+    @patch("custom_components.additional_ca.utils.get_serial_number_from_cert")
+    @patch("custom_components.additional_ca.utils.Path")
+    async def test_get_system_ca_files_success(self, mock_path, mock_get_serial, mock_get_common_name):
+        """Test that each CA in the system CA path is returned with its identifiers."""
+        # Arrange
+        hass = MagicMock(spec=HomeAssistant)
+        hass.async_add_executor_job = AsyncMock()
+        system_file = MagicMock()
+        system_file.name = "ca1_ca1.crt"
+        system_file.is_file.return_value = True
+        hass.async_add_executor_job.return_value = [system_file]
+        mock_get_serial.return_value = "12345678"
+        mock_get_common_name.return_value = "One Common Name"
+
+        # Act
+        system_ca_files = await get_system_ca_files(hass)
+
+        # Assert
+        mock_path.assert_called_once_with(CA_SYSPATH)
+        mock_get_serial.assert_called_once_with(hass, system_file)
+        mock_get_common_name.assert_called_once_with(system_file)
+        assert system_ca_files == {"ca1_ca1.crt": {
+            "serial_number": "12345678",
+            "common_name": "One Common Name"
+            }
+        }
+
+    @pytest.mark.asyncio
+    @patch("custom_components.additional_ca.utils.get_serial_number_from_cert")
+    async def test_get_system_ca_files_not_a_ca(self, mock_get_serial):
+        """Test that a file without a serial number is left out."""
+        # Arrange
+        hass = MagicMock(spec=HomeAssistant)
+        hass.async_add_executor_job = AsyncMock()
+        system_file = MagicMock()
+        system_file.name = "notes.txt"
+        system_file.is_file.return_value = True
+        hass.async_add_executor_job.return_value = [system_file]
+        mock_get_serial.side_effect = SerialNumberException("The Serial Number of CA 'notes.txt' is 'None'.")
+
+        # Act
+        system_ca_files = await get_system_ca_files(hass)
+
+        # Assert
+        assert system_ca_files == {}
+
+    @pytest.mark.asyncio
+    @patch("custom_components.additional_ca.utils.get_serial_number_from_cert")
+    async def test_get_system_ca_files_unreadable(self, mock_get_serial):
+        """Test that a file that cannot be read is left out."""
+        # Arrange
+        hass = MagicMock(spec=HomeAssistant)
+        hass.async_add_executor_job = AsyncMock()
+        system_file = MagicMock()
+        system_file.name = "ca1_ca1.crt"
+        system_file.is_file.return_value = True
+        hass.async_add_executor_job.return_value = [system_file]
+        mock_get_serial.side_effect = PermissionError("Permission denied")
+
+        # Act
+        system_ca_files = await get_system_ca_files(hass)
+
+        # Assert
+        assert system_ca_files == {}

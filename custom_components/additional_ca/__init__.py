@@ -14,9 +14,11 @@ from .const import CONFIG_SUBDIR, DOMAIN, FORCE_ADDITIONAL_CA
 from .exceptions import SerialNumberException
 from .utils import (
     check_hass_ssl_context,
+    check_hass_ssl_context_for_removed_ca,
     copy_ca_to_system,
     get_issuer_common_name,
     get_serial_number_from_cert,
+    get_system_ca_files,
     load_ca_into_hass_ssl_contexts,
     log,
     remove_additional_ca,
@@ -55,6 +57,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return False
 
     try:
+        previous_ca_files = await get_system_ca_files(hass)
         ca_files = await update_ca_certificates(hass, config)
     except Exception:
         log.error("Additional CA setup has been interrupted.")
@@ -63,6 +66,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # finally verifying the SSL context of Home Assistant
     try:
         await check_hass_ssl_context(hass, ca_files)
+        await check_hass_ssl_context_for_removed_ca(hass, previous_ca_files, await get_system_ca_files(hass))
     except Exception:
         log.error("Could not check SSL Context.")
         raise

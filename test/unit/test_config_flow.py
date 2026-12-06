@@ -36,6 +36,8 @@ async def test_yaml_import_without_advertising_ui_setup(tmp_path):
         with (
             patch.object(additional_ca, "update_ca_certificates", return_value={}),
             patch.object(additional_ca, "check_hass_ssl_context"),
+            patch.object(additional_ca, "get_system_ca_files", return_value={}),
+            patch.object(additional_ca, "check_hass_ssl_context_for_removed_ca"),
         ):
             assert await async_setup_component(hass, DOMAIN, config)
             await hass.async_block_till_done()

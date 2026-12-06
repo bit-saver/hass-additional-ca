@@ -57,9 +57,11 @@ Remove unused Certificates
     Attempt to restart HomeAssistant
     HomeAssistant Logs Should Contain    Removing unused certificate: simple_ca_simple-https-server.pem
     Certificate Should Not Exist in HomeAssistant    simple_ca_simple-https-server.pem
+    HomeAssistant Logs Should Match Regex    CA 'simple_ca_simple-https-server.pem' with Common Name 'mkcert root@.*' was removed or replaced, but SSL Context still trusts it.
     # SSL context is loaded before the integration removes the CA, so a second restart is needed
     Sleep    30    # avoid too early false positive code 200 on restart via REST API
     Attempt to restart HomeAssistant
+    HomeAssistant Logs Should Not Contain    SSL Context still trusts it
     Wait Until Keyword Succeeds    120s    10s
     ...    Run Keyword And Expect Error    HTTPError: 500 Server Error: *
     ...    Run HomeAssistant Action Rest Command    additional_ca_test
