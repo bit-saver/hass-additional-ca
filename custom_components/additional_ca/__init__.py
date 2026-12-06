@@ -14,11 +14,9 @@ from .const import CONFIG_SUBDIR, DOMAIN, FORCE_ADDITIONAL_CA
 from .exceptions import SerialNumberException
 from .utils import (
     check_hass_ssl_context,
-    check_hass_ssl_context_for_removed_ca,
     copy_ca_to_system,
     get_issuer_common_name,
     get_serial_number_from_cert,
-    get_system_ca_files,
     load_ca_into_hass_ssl_contexts,
     log,
     remove_additional_ca,
@@ -107,8 +105,6 @@ async def update_ca_certificates(hass: HomeAssistant, config: ConfigType) -> dic
     # Ignore deprecated option 'force_additional_ca' (boolean) from config
     conf.pop(FORCE_ADDITIONAL_CA, None)
 
-    previous_ca_files = await get_system_ca_files(hass)
-
     await remove_unused_certs(hass, conf)
 
     ca_files_dict = {}
@@ -156,7 +152,5 @@ async def update_ca_certificates(hass: HomeAssistant, config: ConfigType) -> dic
             log.error(f"Unable to load CA '{ca_value}' into the SSL Context of Home Assistant: {str(err)}")
 
         log.info(f"{ca_key} ({ca_value}) -> new CA loaded.")
-
-    await check_hass_ssl_context_for_removed_ca(hass, previous_ca_files, await get_system_ca_files(hass))
 
     return ca_files_dict

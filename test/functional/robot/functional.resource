@@ -100,12 +100,6 @@ Run HomeAssistant Action Rest Command
     RETURN  ${response}
 
 
-Rest Command Should Fail Certificate Verification
-    [Arguments]    ${command_name}
-    Run Keyword And Expect Error    *    Run HomeAssistant Action Rest Command    ${command_name}
-    HomeAssistant Logs Should Contain    certificate verify failed
-
-
 Attempt to restart HomeAssistant
     [Documentation]    Clean home-assistant.log file, then restart HomeAssistant from API and wait for Additional CA integration to be loaded
     # Clean HomeAssistant Logs File
