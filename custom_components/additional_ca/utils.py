@@ -53,30 +53,58 @@ def remove_additional_ca(ca_filename: str) -> None:
 
 
 async def remove_unused_certs(hass: HomeAssistant, config: dict) -> None:
-    """Remove unused certificates from CA_SYSPATH
+    """Remove unused certificates from CA_SYSPATH, then update the system CA trust store
 
     :param hass: hass object from HomeAssistant core
     :type hass: HomeAssistant
     :param config: additional_ca config
     :type config: dict
+    :raises Exception: if unable to update system CA
     """
 
     conf_ca_list = [f"{k}_{Path(v).name}" for k, v in config.items()]
     system_ca_list = [f for f in await hass.async_add_executor_job(Path(CA_SYSPATH).iterdir) if f.is_file()]
+    unused_ca_list = [f for f in system_ca_list if f.name not in conf_ca_list]
 
-    for cert in system_ca_list:
-        if cert.name not in conf_ca_list:
-            log.info(f"Removing unused certificate: {cert.name}")
-            try:
-                cert.unlink()
-            except FileNotFoundError:
-                log.warning(f"Certificate file {cert.name} was already removed.")
-            except PermissionError:
-                log.error(f"Permission denied when removing unused certificate file: {cert.name}")
-                raise
-            except Exception as err:
-                log.error(f"Error removing unused certificate file {cert.name}: {str(err)}")
-                raise
+    for cert in unused_ca_list:
+        log.info(f"Removing unused certificate: {cert.name}")
+        try:
+            cert.unlink()
+        except FileNotFoundError:
+            log.warning(f"Certificate file {cert.name} was already removed.")
+        except PermissionError:
+            log.error(f"Permission denied when removing unused certificate file: {cert.name}")
+            raise
+        except Exception as err:
+            log.error(f"Error removing unused certificate file {cert.name}: {str(err)}")
+            raise
+
+    # so the next restart drops the removed CA
+    if unused_ca_list:
+        update_system_ca()
+
+
+async def get_system_ca_files(hass: HomeAssistant) -> dict[str, dict]:
+    """Get the CA files in CA_SYSPATH with their identifiers.
+
+    :param hass: hass object from HomeAssistant core
+    :type hass: HomeAssistant
+    :return: the CA files like {'cert name': {'serial_number': ..., 'common_name': ...}, ...}
+    :rtype: dict[str, dict]
+    """
+
+    system_ca_files = {}
+    for cert in [f for f in await hass.async_add_executor_job(Path(CA_SYSPATH).iterdir) if f.is_file()]:
+        try:
+            system_ca_files[cert.name] = {
+                "serial_number": await get_serial_number_from_cert(hass, cert),
+                "common_name": await get_issuer_common_name(cert),
+            }
+        except (SerialNumberException, OSError):
+            # not a CA or unreadable, nothing to check
+            continue
+
+    return system_ca_files
 
 
 async def copy_ca_to_system(hass: HomeAssistant, ca_name: str, ca_src_path: Path) -> str:
@@ -184,6 +212,46 @@ async def check_hass_ssl_context(hass: HomeAssistant, ca_files: dict[str, str]) 
                 translation_key="needs_restart",
                 data=placeholders,
             )
+
+
+async def check_hass_ssl_context_for_removed_ca(hass: HomeAssistant, previous_ca_files: dict[str, dict], current_ca_files: dict[str, dict]) -> None:
+    """Check if the SSL Context of Home Assistant still trusts CA files removed or replaced in CA_SYSPATH.
+    An SSL Context cannot drop a CA, so such a CA stays trusted until Home Assistant restarts:
+    if so, logs a warning and creates a fixable repair issue in Home Assistant.
+
+    :param hass: hass object from HomeAssistant core
+    :type hass: HomeAssistant
+    :param previous_ca_files: the CA files in CA_SYSPATH before the update, like {'cert name': {'serial_number': ..., 'common_name': ...}, ...}
+    :type previous_ca_files: dict[str, dict]
+    :param current_ca_files: the CA files in CA_SYSPATH after the update, in the same format
+    :type current_ca_files: dict[str, dict]
+    """
+
+    current_serial_numbers = [identifiers["serial_number"] for identifiers in current_ca_files.values()]
+    for ca_filename, identifiers in previous_ca_files.items():
+        serial_number = identifiers["serial_number"]
+        common_name = identifiers["common_name"]
+        if serial_number in current_serial_numbers:
+            continue
+        if not await check_ssl_context_by_serial_number(ca_filename, serial_number):
+            continue
+
+        msg = f"CA '{ca_filename}' with Common Name '{common_name}' was removed or replaced, but SSL Context still trusts it. Home Assistant needs to be restarted."
+        log.warning(msg)
+        placeholders = {
+            "ca_filename": ca_filename,
+            "common_name": common_name,
+            "serial_number": serial_number,
+        }
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{serial_number}_{NEEDS_RESTART_ISSUE_ID}",
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="removed_needs_restart",
+            data=placeholders,
+        )
 
 
 async def check_ssl_context_by_serial_number(ca_filename: str, serial_number: str) -> bool:

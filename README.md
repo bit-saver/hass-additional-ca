@@ -440,6 +440,8 @@ Optionally, remove your private CA file from the `config/additional_ca/` directo
 
 On the next restart of Home Assistant, the _Additional CA_ integration will remove unused CA from system CA trust store, ensuring that only the active CA entries under the `additional_ca` domain key in `configuration.yaml` will be loaded.
 
+Home Assistant built its SSL contexts before the integration removed the CA, and an SSL context cannot drop a CA, so Home Assistant keeps trusting the removed CA until it restarts once more. The same goes for the old CA when you replace a CA file with a new one. The integration raises a repair issue to restart Home Assistant when that is the case.
+
 Alternatively, you could reset system CA of Home Assistant, see section [Reset CA trust store of Home Assistant](#92-reset-ca-trust-store-of-home-assistant) in this README.md.
 
 
