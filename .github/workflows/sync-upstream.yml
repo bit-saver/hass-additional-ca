@@ -89,7 +89,7 @@ jobs:
         if: steps.upstream.outputs.new == 'true'
         uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.13"
 
       - name: "Unit tests"
         if: steps.upstream.outputs.new == 'true'
